@@ -1817,27 +1817,30 @@ public class UtilityServiceImpl implements UtilityService {
 		float badgeHeight = 16;
 
 		// Adding Badge background
-		cs.setNonStrokingColor(speciesData.getBadge().equals("ACCEPTED") ? new Color(220, 252, 231)
-				: speciesData.getBadge().equals("SYNONYM") ? new Color(243, 232, 255) : new Color(254, 226, 226));
+		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(220, 252, 231)
+				: "SYNONYM".equals(speciesData.getBadge()) ? new Color(243, 232, 255) : new Color(254, 226, 226));
 		cs.addRect(badgeX, badgeY, badgeWidth, badgeHeight);
 		cs.fill();
 
 		fontSize = 11;
 
 		// Adding badge text
-		cs.setNonStrokingColor(speciesData.getBadge().equals("ACCEPTED") ? new Color(17, 105, 50)
-				: speciesData.getBadge().equals("SYNONYM") ? new Color(100, 27, 163) : new Color(153, 25, 25));
+		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(17, 105, 50)
+				: "SYNONYM".equals(speciesData.getBadge()) ? new Color(100, 27, 163) : new Color(153, 25, 25));
 		cs.beginText();
 		cs.setFont(primaryFont, fontSize);
 		cs.newLineAtOffset(badgeX + 8, badgeY + 5);
-		cs.showText(speciesData.getBadge().equals("ACCEPTED") ? "Accepted"
-				: speciesData.getBadge().equals("SYNONYM") ? "Synonym" : "Help Identify");
+		cs.showText("ACCEPTED".equals(speciesData.getBadge()) ? "Accepted"
+				: "SYNONYM".equals(speciesData.getBadge()) ? "Synonym" : "Help Identify");
 		cs.endText();
 
-		// Adding species group image
-		float sgImageHeight = 40;
-		addImage(document, page, SPECIES_GROUP_IMAGE_PATH + speciesData.getSpeciesGroup().toLowerCase() + ".png",
-				badgeX, currentY - sgImageHeight - 10, sgImageHeight, false, false, CONTENT_WIDTH, false);
+		// Adding species group image (skipped when the species has no species group)
+		String speciesGroup = speciesData.getSpeciesGroup();
+		if (speciesGroup != null && !speciesGroup.isBlank()) {
+			float sgImageHeight = 40;
+			addImage(document, page, SPECIES_GROUP_IMAGE_PATH + speciesGroup.toLowerCase() + ".png", badgeX,
+					currentY - sgImageHeight - 10, sgImageHeight, false, false, CONTENT_WIDTH, false);
+		}
 
 		currentY = PAGE_HEIGHT - bannerHeight;
 
