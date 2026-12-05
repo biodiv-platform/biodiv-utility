@@ -1587,11 +1587,15 @@ public class UtilityServiceImpl implements UtilityService {
 				currentLeftY = ctx.yPosition;
 			}
 
+			// The temporal chart goes right after the observation map, as on the species page; when the
+			// species has no map field it keeps its own section after the references
+			boolean hasMapField = containsField(speciesData.getFieldData(), OBSERVATION_MAP_FIELD_ID);
+
 			// Adding species Field sections
 			for (SpeciesField speciesField : speciesData.getFieldData()) {
 				ctx = addSpeciesFieldSection(document, contentStream, page, speciesField, currentLeftY,
-						speciesData.getObservationMap(), speciesData.getDocumentMetaList(), speciesData.getUrl(),
-						speciesData.getLanguageId());
+						speciesData.getObservationMap(), speciesData.getChartImage(),
+						speciesData.getDocumentMetaList(), speciesData.getUrl(), speciesData.getLanguageId());
 				contentStream = ctx.contentStream;
 				page = ctx.page;
 				currentLeftY = ctx.yPosition;
@@ -1603,8 +1607,8 @@ public class UtilityServiceImpl implements UtilityService {
 			page = ctx.page;
 			currentLeftY = ctx.yPosition;
 
-			// Adding temporal observed on chart
-			if (speciesData.getChartImage() != null && !speciesData.getChartImage().isEmpty()) {
+			// Adding temporal observed on chart (only when it wasn't drawn after the map)
+			if (!hasMapField && speciesData.getChartImage() != null && !speciesData.getChartImage().isEmpty()) {
 				ctx = addTemporalObservedOn(document, contentStream, page, speciesData, currentLeftY);
 				contentStream = ctx.contentStream;
 				page = ctx.page;
@@ -1813,8 +1817,32 @@ public class UtilityServiceImpl implements UtilityService {
 
 		float badgeX = 40;
 		float badgeY = currentY;
-		float badgeWidth = 80;
 		float badgeHeight = 16;
+
+		fontSize = 11;
+
+		// Badge text; a synonym reads "Synonym of {accepted name}" like the species page, where the
+		// accepted name is the last taxonomy breadcrumb
+		String badgeText = "ACCEPTED".equals(speciesData.getBadge()) ? "Accepted"
+				: "SYNONYM".equals(speciesData.getBadge()) ? "Synonym" : "Help Identify";
+		if ("SYNONYM".equals(speciesData.getBadge()) && speciesData.getTaxonomy() != null
+				&& !speciesData.getTaxonomy().isEmpty()) {
+			String acceptedName = speciesData.getTaxonomy().get(speciesData.getTaxonomy().size() - 1).getName();
+			if (acceptedName != null && !acceptedName.isBlank()) {
+				badgeText = "Synonym of " + acceptedName.trim();
+			}
+		}
+
+		// Helvetica can't draw every character in a name, so fall back to the Unicode font when needed
+		PDFont badgeFont = primaryFont;
+		float badgeTextWidth;
+		try {
+			badgeTextWidth = primaryFont.getStringWidth(badgeText) / 1000 * fontSize;
+		} catch (IllegalArgumentException e) {
+			badgeFont = fallbackFont;
+			badgeTextWidth = fallbackFont.getStringWidth(badgeText) / 1000 * fontSize;
+		}
+		float badgeWidth = Math.min(Math.max(80, badgeTextWidth + 16), PAGE_WIDTH - 80);
 
 		// Adding Badge background
 		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(220, 252, 231)
@@ -1822,16 +1850,13 @@ public class UtilityServiceImpl implements UtilityService {
 		cs.addRect(badgeX, badgeY, badgeWidth, badgeHeight);
 		cs.fill();
 
-		fontSize = 11;
-
 		// Adding badge text
 		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(17, 105, 50)
 				: "SYNONYM".equals(speciesData.getBadge()) ? new Color(100, 27, 163) : new Color(153, 25, 25));
 		cs.beginText();
-		cs.setFont(primaryFont, fontSize);
+		cs.setFont(badgeFont, fontSize);
 		cs.newLineAtOffset(badgeX + 8, badgeY + 5);
-		cs.showText("ACCEPTED".equals(speciesData.getBadge()) ? "Accepted"
-				: "SYNONYM".equals(speciesData.getBadge()) ? "Synonym" : "Help Identify");
+		cs.showText(badgeText);
 		cs.endText();
 
 		// Adding species group image (skipped when the species has no species group)
@@ -2775,9 +2800,25 @@ public class UtilityServiceImpl implements UtilityService {
 				.replace("&iuml;", "ï").replace("&rsquo;", "’").replace("&ugrave;", "ù").replace("&acirc;", "â");
 	}
 
+	// Species field that holds the observation map
+	private static final long OBSERVATION_MAP_FIELD_ID = 65L;
+
+	// True when the field with this id is anywhere in the fields or their child fields
+	private static boolean containsField(List<SpeciesField> fields, long fieldId) {
+		if (fields == null) {
+			return false;
+		}
+		for (SpeciesField field : fields) {
+			if ((field.getId() != null && field.getId() == fieldId) || containsField(field.getChildField(), fieldId)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private PageContext addSpeciesFieldSection(PDDocument document, PDPageContentStream cs, PDPage page,
-			SpeciesField speciesField, float currentLeftY, String Map, List<DocumentMeta> documentList, String url,
-			Long languageId) throws Exception {
+			SpeciesField speciesField, float currentLeftY, String Map, String chartImage,
+			List<DocumentMeta> documentList, String url, Long languageId) throws Exception {
 		float y = currentLeftY - 40;
 		float sectionStartY = currentLeftY;
 
@@ -2813,8 +2854,8 @@ public class UtilityServiceImpl implements UtilityService {
 			y = y - 10;
 		}
 
-		PageContext ctx = addSpeciesFieldGroup(document, cs, page, speciesField, 0, y, Map, documentList, url,
-				languageId);
+		PageContext ctx = addSpeciesFieldGroup(document, cs, page, speciesField, 0, y, Map, chartImage, documentList,
+				url, languageId);
 		cs = ctx.contentStream;
 		page = ctx.page;
 		y = ctx.yPosition;
@@ -2846,8 +2887,8 @@ public class UtilityServiceImpl implements UtilityService {
 	}
 
 	private PageContext addSpeciesFieldGroup(PDDocument document, PDPageContentStream cs, PDPage page,
-			SpeciesField speciesField, int level, float currentLeftY, String Map, List<DocumentMeta> documentList,
-			String url, Long languageId) throws Exception {
+			SpeciesField speciesField, int level, float currentLeftY, String Map, String chartImage,
+			List<DocumentMeta> documentList, String url, Long languageId) throws Exception {
 		float width = CONTENT_WIDTH;
 		float y = currentLeftY;
 		float[] titleSize = { 15, 12, 10 };
@@ -2924,6 +2965,14 @@ public class UtilityServiceImpl implements UtilityService {
 					logger.error("Invalid Image");
 					drawFallbackRectangle(cs, MARGIN + 15, y, CONTENT_WIDTH - 30, 100, "!");
 				}
+			}
+
+			// Temporal distribution chart, right after the map as on the species page
+			if (chartImage != null && !chartImage.trim().isEmpty()) {
+				PageContext chartCtx = addTemporalChartAfterMap(document, cs, page, chartImage, y);
+				cs = chartCtx.contentStream;
+				page = chartCtx.page;
+				y = chartCtx.yPosition;
 			}
 
 		} else {
@@ -3432,7 +3481,7 @@ public class UtilityServiceImpl implements UtilityService {
 
 			for (int i = 0; i < speciesField.getChildField().size(); i++) {
 				PageContext ctx = addSpeciesFieldGroup(document, cs, page, speciesField.getChildField().get(i),
-						level + 1, y, Map, documentList, url, languageId);
+						level + 1, y, Map, chartImage, documentList, url, languageId);
 				cs = ctx.contentStream;
 				page = ctx.page;
 				y = ctx.yPosition;
@@ -3552,6 +3601,97 @@ public class UtilityServiceImpl implements UtilityService {
 		cs.stroke();
 
 		return new PageContext(page, cs, y - 10);
+	}
+
+	// Temporal distribution chart drawn inside the occurrence section, under the observation map,
+	// with a sub-heading like the species page
+	private static PageContext addTemporalChartAfterMap(PDDocument document, PDPageContentStream cs, PDPage page,
+			String chartImage, float startY) throws Exception {
+		float width = CONTENT_WIDTH;
+		float y = startY;
+		Color background = new Color(240, 245, 250);
+
+		// Adding sub-heading
+		cs.setStrokingColor(new Color(222, 226, 230));
+		cs.setLineWidth(0.5f);
+		cs.moveTo(MARGIN + 10, y + 15);
+		cs.lineTo(MARGIN + width - 10, y + 15);
+		cs.stroke();
+		cs.setNonStrokingColor(new Color(33, 37, 41));
+		PageContext context = drawTextWithWordWrapAndOverflow(cs, document, page,
+				"Temporal Distribution of Observations", boldFont, 12, MARGIN + 15, y, width - 30, 16, background,
+				null, 10, false, false, null, 1, null);
+		page = context.page;
+		cs = context.contentStream;
+		y = context.yPosition;
+
+		try {
+			String imageData = chartImage;
+			if (imageData.contains(",")) {
+				imageData = imageData.split(",")[1];
+			}
+
+			byte[] imageBytes = Base64.getDecoder().decode(imageData);
+			PDImageXObject pdImage = PDImageXObject.createFromByteArray(document, imageBytes, "chart");
+
+			float aspectRatio = (float) pdImage.getHeight() / pdImage.getWidth();
+			float imageWidth = CONTENT_WIDTH - 30;
+			float height = aspectRatio * imageWidth;
+			if (height > PAGE_HEIGHT - 75) {
+				height = PAGE_HEIGHT - 75;
+				imageWidth = (float) height / aspectRatio;
+			}
+			float x = (CONTENT_WIDTH - imageWidth) / 2;
+
+			if (y - height - 25 < 0) {
+				// Adding continuation borders and background
+				cs.setNonStrokingColor(background);
+				cs.addRect(MARGIN, 0, CONTENT_WIDTH, y + 14);
+				cs.fill();
+
+				cs.setStrokingColor(new Color(222, 226, 230));
+				cs.setLineWidth(1);
+				cs.moveTo(MARGIN, y + 14);
+				cs.lineTo(MARGIN, 0);
+				cs.stroke();
+
+				cs.moveTo(MARGIN + CONTENT_WIDTH, y + 14);
+				cs.lineTo(MARGIN + CONTENT_WIDTH, 0);
+				cs.stroke();
+				cs.close();
+				PDPage newPage = new PDPage(PDRectangle.A4);
+				document.addPage(newPage);
+				page = newPage;
+				y = PAGE_HEIGHT - 10;
+				cs = new PDPageContentStream(document, newPage);
+				addPageBackground(cs);
+			}
+
+			// Adding chart image
+			addBase64Image(document, page, pdImage, MARGIN + x, y - height, imageWidth, height);
+
+			// Adding background and borders
+			cs.setNonStrokingColor(background);
+			cs.addRect(MARGIN, y - height - 25 + 15, CONTENT_WIDTH, height + 25);
+			cs.fill();
+
+			cs.setStrokingColor(new Color(222, 226, 230));
+			cs.setLineWidth(1);
+			cs.moveTo(MARGIN, y + 15);
+			cs.lineTo(MARGIN, y + 15 - height - 25);
+			cs.stroke();
+
+			cs.moveTo(MARGIN + CONTENT_WIDTH, y + 15);
+			cs.lineTo(MARGIN + CONTENT_WIDTH, y + 15 - height - 25);
+			cs.stroke();
+			y = y - height - 25;
+		} catch (Exception e) {
+			logger.error("Invalid temporal chart image : {}", e.getMessage());
+			drawFallbackRectangle(cs, MARGIN + 15, y - 100, CONTENT_WIDTH - 30, 100, "Invalid image");
+			y = y - 110;
+		}
+
+		return new PageContext(page, cs, y);
 	}
 
 	private static PageContext addTemporalObservedOn(PDDocument document, PDPageContentStream cs, PDPage page,
