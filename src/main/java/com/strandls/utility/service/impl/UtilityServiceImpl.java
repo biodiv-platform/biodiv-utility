@@ -19,6 +19,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,7 +28,10 @@ import java.util.stream.Collectors;
 import org.apache.http.HttpEntity;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
+import org.apache.http.client.methods.HttpPost;
 import org.apache.http.client.utils.URIBuilder;
+import org.apache.http.entity.ContentType;
+import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
@@ -620,8 +624,7 @@ public class UtilityServiceImpl implements UtilityService {
 
 	@Override
 	public HomePageData getSiteData(Long languageId) {
-		return homePageDao.findByLanguageId(
-				languageId != null && languageId != -1L ? languageId : defaultLanguageId);
+		return homePageDao.findByLanguageId(languageId != null && languageId != -1L ? languageId : defaultLanguageId);
 	}
 
 	private List<GallerySlider> groupGallerySliders(List<GallerySlider> galleryData, Long languageId, Boolean admin) {
@@ -1583,11 +1586,16 @@ public class UtilityServiceImpl implements UtilityService {
 				currentLeftY = ctx.yPosition;
 			}
 
+			// The map and the temporal chart are drawn as sub-sections of the Occurrence
+			// Records field
+			boolean hasChart = speciesData.getChartImage() != null && !speciesData.getChartImage().isEmpty();
+			boolean hasOccurrenceField = containsField(speciesData.getFieldData(), OCCURRENCE_RECORDS_FIELD_ID);
+
 			// Adding species Field sections
 			for (SpeciesField speciesField : speciesData.getFieldData()) {
 				ctx = addSpeciesFieldSection(document, contentStream, page, speciesField, currentLeftY,
-						speciesData.getObservationMap(), speciesData.getDocumentMetaList(), speciesData.getUrl(),
-						speciesData.getLanguageId());
+						speciesData.getObservationMap(), speciesData.getChartImage(), speciesData.getDocumentMetaList(),
+						speciesData.getUrl(), speciesData.getLanguageId());
 				contentStream = ctx.contentStream;
 				page = ctx.page;
 				currentLeftY = ctx.yPosition;
@@ -1599,8 +1607,9 @@ public class UtilityServiceImpl implements UtilityService {
 			page = ctx.page;
 			currentLeftY = ctx.yPosition;
 
-			// Adding temporal observed on chart
-			if (speciesData.getChartImage() != null && !speciesData.getChartImage().isEmpty()) {
+			// Adding temporal observed on chart (only when there is no Occurrence Records
+			// field for it)
+			if (!hasOccurrenceField && hasChart) {
 				ctx = addTemporalObservedOn(document, contentStream, page, speciesData, currentLeftY);
 				contentStream = ctx.contentStream;
 				page = ctx.page;
@@ -1809,31 +1818,57 @@ public class UtilityServiceImpl implements UtilityService {
 
 		float badgeX = 40;
 		float badgeY = currentY;
-		float badgeWidth = 80;
 		float badgeHeight = 16;
-
-		// Adding Badge background
-		cs.setNonStrokingColor(speciesData.getBadge().equals("ACCEPTED") ? new Color(220, 252, 231)
-				: speciesData.getBadge().equals("SYNONYM") ? new Color(243, 232, 255) : new Color(254, 226, 226));
-		cs.addRect(badgeX, badgeY, badgeWidth, badgeHeight);
-		cs.fill();
 
 		fontSize = 11;
 
+		// Badge text; a synonym reads "Synonym of {accepted name}" like the species
+		// page, where the
+		// accepted name is the last taxonomy breadcrumb
+		String badgeText = "ACCEPTED".equals(speciesData.getBadge()) ? "Accepted"
+				: "SYNONYM".equals(speciesData.getBadge()) ? "Synonym" : "Help Identify";
+		if ("SYNONYM".equals(speciesData.getBadge()) && speciesData.getTaxonomy() != null
+				&& !speciesData.getTaxonomy().isEmpty()) {
+			String acceptedName = speciesData.getTaxonomy().get(speciesData.getTaxonomy().size() - 1).getName();
+			if (acceptedName != null && !acceptedName.isBlank()) {
+				badgeText = "Synonym of " + acceptedName.trim();
+			}
+		}
+
+		// Helvetica can't draw every character in a name, so fall back to the Unicode
+		// font when needed
+		PDFont badgeFont = primaryFont;
+		float badgeTextWidth;
+		try {
+			badgeTextWidth = primaryFont.getStringWidth(badgeText) / 1000 * fontSize;
+		} catch (IllegalArgumentException e) {
+			badgeFont = fallbackFont;
+			badgeTextWidth = fallbackFont.getStringWidth(badgeText) / 1000 * fontSize;
+		}
+		float badgeWidth = Math.min(Math.max(80, badgeTextWidth + 16), PAGE_WIDTH - 80);
+
+		// Adding Badge background
+		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(220, 252, 231)
+				: "SYNONYM".equals(speciesData.getBadge()) ? new Color(243, 232, 255) : new Color(254, 226, 226));
+		cs.addRect(badgeX, badgeY, badgeWidth, badgeHeight);
+		cs.fill();
+
 		// Adding badge text
-		cs.setNonStrokingColor(speciesData.getBadge().equals("ACCEPTED") ? new Color(17, 105, 50)
-				: speciesData.getBadge().equals("SYNONYM") ? new Color(100, 27, 163) : new Color(153, 25, 25));
+		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(17, 105, 50)
+				: "SYNONYM".equals(speciesData.getBadge()) ? new Color(100, 27, 163) : new Color(153, 25, 25));
 		cs.beginText();
-		cs.setFont(primaryFont, fontSize);
+		cs.setFont(badgeFont, fontSize);
 		cs.newLineAtOffset(badgeX + 8, badgeY + 5);
-		cs.showText(speciesData.getBadge().equals("ACCEPTED") ? "Accepted"
-				: speciesData.getBadge().equals("SYNONYM") ? "Synonym" : "Help Identify");
+		cs.showText(badgeText);
 		cs.endText();
 
-		// Adding species group image
-		float sgImageHeight = 40;
-		addImage(document, page, SPECIES_GROUP_IMAGE_PATH + speciesData.getSpeciesGroup().toLowerCase() + ".png",
-				badgeX, currentY - sgImageHeight - 10, sgImageHeight, false, false, CONTENT_WIDTH, false);
+		// Adding species group image (skipped when the species has no species group)
+		String speciesGroup = speciesData.getSpeciesGroup();
+		if (speciesGroup != null && !speciesGroup.isBlank()) {
+			float sgImageHeight = 40;
+			addImage(document, page, SPECIES_GROUP_IMAGE_PATH + speciesGroup.toLowerCase() + ".png", badgeX,
+					currentY - sgImageHeight - 10, sgImageHeight, false, false, CONTENT_WIDTH, false);
+		}
 
 		currentY = PAGE_HEIGHT - bannerHeight;
 
@@ -2768,9 +2803,191 @@ public class UtilityServiceImpl implements UtilityService {
 				.replace("&iuml;", "ï").replace("&rsquo;", "’").replace("&ugrave;", "ù").replace("&acirc;", "â");
 	}
 
+	// Occurrence Records species field: holds the observation map and the temporal
+	// chart
+	private static final long OCCURRENCE_RECORDS_FIELD_ID = 65L;
+
+	// True when the field with this id is anywhere in the fields or their child
+	// fields
+	private static boolean containsField(List<SpeciesField> fields, long fieldId) {
+		if (fields == null) {
+			return false;
+		}
+		for (SpeciesField field : fields) {
+			if ((field.getId() != null && field.getId() == fieldId) || containsField(field.getChildField(), fieldId)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * One sub-section of the Occurrence Records field, drawn like the species page:
+	 * a box with a green heading bar, a line of description, then the image (or a
+	 * note when there is none). {@code currentY} follows the field's convention:
+	 * the block starts at currentY + 15.
+	 */
+	private static PageContext addOccurrenceSubsection(PDDocument document, PDPageContentStream cs, PDPage page,
+			float currentY, String title, String description, String base64Image, String emptyText) throws Exception {
+		Color sectionBackground = new Color(240, 245, 250);
+		Color sectionBorder = new Color(222, 226, 230);
+		Color headingBackground = new Color(240, 253, 244); // green.50
+		Color boxBorder = new Color(187, 247, 208); // green.200, green.100 is too faint on paper
+		Color accent = new Color(22, 163, 74); // green.600
+
+		float boxX = MARGIN + 12;
+		float boxWidth = CONTENT_WIDTH - 24;
+		float headingHeight = 30;
+		float padding = 10;
+		float descriptionSize = 10;
+		float descriptionLineHeight = 13;
+
+		// Image, if there is one that can be read
+		PDImageXObject image = null;
+		if (base64Image != null && !base64Image.trim().isEmpty()) {
+			try {
+				String imageData = base64Image.contains(",") ? base64Image.split(",")[1] : base64Image;
+				image = PDImageXObject.createFromByteArray(document, Base64.getDecoder().decode(imageData), title);
+			} catch (Exception e) {
+				logger.error("Invalid image for {} : {}", title, e.getMessage());
+			}
+		}
+
+		float imageWidth = boxWidth - 2 * padding;
+		float imageHeight = 0;
+		if (image != null) {
+			float aspectRatio = (float) image.getHeight() / image.getWidth();
+			imageHeight = aspectRatio * imageWidth;
+			// keep the whole sub-section on one page
+			float maxHeight = PAGE_HEIGHT - 200;
+			if (imageHeight > maxHeight) {
+				imageHeight = maxHeight;
+				imageWidth = imageHeight / aspectRatio;
+			}
+		}
+		float contentHeight = image != null ? imageHeight : 20;
+
+		List<String> descriptionLines = wrapText(description, primaryFont, descriptionSize, boxWidth - 2 * padding);
+		float descriptionHeight = descriptionLines.size() * descriptionLineHeight + 6;
+
+		float boxHeight = headingHeight + padding + descriptionHeight + contentHeight + padding;
+		float blockHeight = 8 + boxHeight + 12;
+		float top = currentY + 15;
+
+		if (top - blockHeight < 20) {
+			// Adding continuation background and borders, then a new page
+			cs.setNonStrokingColor(sectionBackground);
+			cs.addRect(MARGIN, 0, CONTENT_WIDTH, top);
+			cs.fill();
+			cs.setStrokingColor(sectionBorder);
+			cs.setLineWidth(1);
+			cs.moveTo(MARGIN, top);
+			cs.lineTo(MARGIN, 0);
+			cs.stroke();
+			cs.moveTo(MARGIN + CONTENT_WIDTH, top);
+			cs.lineTo(MARGIN + CONTENT_WIDTH, 0);
+			cs.stroke();
+			cs.close();
+
+			PDPage newPage = new PDPage(PDRectangle.A4);
+			document.addPage(newPage);
+			page = newPage;
+			cs = new PDPageContentStream(document, newPage);
+			addPageBackground(cs);
+			top = PAGE_HEIGHT - 10;
+		}
+
+		// Adding section background and side borders behind the sub-section
+		cs.setNonStrokingColor(sectionBackground);
+		cs.addRect(MARGIN, top - blockHeight, CONTENT_WIDTH, blockHeight);
+		cs.fill();
+		cs.setStrokingColor(sectionBorder);
+		cs.setLineWidth(1);
+		cs.moveTo(MARGIN, top);
+		cs.lineTo(MARGIN, top - blockHeight);
+		cs.stroke();
+		cs.moveTo(MARGIN + CONTENT_WIDTH, top);
+		cs.lineTo(MARGIN + CONTENT_WIDTH, top - blockHeight);
+		cs.stroke();
+
+		// Adding sub-section box and heading bar
+		float boxTop = top - 8;
+		cs.setNonStrokingColor(Color.WHITE);
+		cs.addRect(boxX, boxTop - boxHeight, boxWidth, boxHeight);
+		cs.fill();
+		cs.setNonStrokingColor(headingBackground);
+		cs.addRect(boxX, boxTop - headingHeight, boxWidth, headingHeight);
+		cs.fill();
+		cs.setStrokingColor(boxBorder);
+		cs.setLineWidth(0.8f);
+		cs.addRect(boxX, boxTop - boxHeight, boxWidth, boxHeight);
+		cs.stroke();
+		cs.moveTo(boxX, boxTop - headingHeight);
+		cs.lineTo(boxX + boxWidth, boxTop - headingHeight);
+		cs.stroke();
+
+		// Adding heading
+		cs.setNonStrokingColor(accent);
+		cs.addRect(boxX + padding, boxTop - 21, 3, 12);
+		cs.fill();
+		cs.setNonStrokingColor(new Color(33, 37, 41));
+		cs.beginText();
+		cs.setFont(boldFont, 12);
+		cs.newLineAtOffset(boxX + padding + 9, boxTop - 19.5f);
+		cs.showText(title);
+		cs.endText();
+
+		// Adding description
+		float textY = boxTop - headingHeight - padding - descriptionSize;
+		cs.setNonStrokingColor(new Color(75, 85, 99));
+		for (String line : descriptionLines) {
+			cs.beginText();
+			cs.setFont(primaryFont, descriptionSize);
+			cs.newLineAtOffset(boxX + padding, textY);
+			cs.showText(line);
+			cs.endText();
+			textY -= descriptionLineHeight;
+		}
+
+		// Adding image or a note when there is none
+		float contentTop = boxTop - headingHeight - padding - descriptionHeight;
+		if (image != null) {
+			addBase64Image(document, page, image, boxX + (boxWidth - imageWidth) / 2, contentTop - imageHeight,
+					imageWidth, imageHeight);
+		} else {
+			cs.setNonStrokingColor(new Color(75, 85, 99));
+			cs.beginText();
+			cs.setFont(primaryFont, 11);
+			cs.newLineAtOffset(boxX + padding, contentTop - 14);
+			cs.showText(emptyText);
+			cs.endText();
+		}
+
+		return new PageContext(page, cs, top - blockHeight - 15);
+	}
+
+	// Splits text into lines that fit the width
+	private static List<String> wrapText(String text, PDFont font, float fontSize, float width) throws IOException {
+		List<String> lines = new ArrayList<>();
+		StringBuilder line = new StringBuilder();
+		for (String word : text.split("\\s+")) {
+			String candidate = line.length() == 0 ? word : line + " " + word;
+			if (line.length() > 0 && font.getStringWidth(candidate) / 1000 * fontSize > width) {
+				lines.add(line.toString());
+				line = new StringBuilder(word);
+			} else {
+				line = new StringBuilder(candidate);
+			}
+		}
+		if (line.length() > 0) {
+			lines.add(line.toString());
+		}
+		return lines;
+	}
+
 	private PageContext addSpeciesFieldSection(PDDocument document, PDPageContentStream cs, PDPage page,
-			SpeciesField speciesField, float currentLeftY, String Map, List<DocumentMeta> documentList, String url,
-			Long languageId) throws Exception {
+			SpeciesField speciesField, float currentLeftY, String Map, String chartImage,
+			List<DocumentMeta> documentList, String url, Long languageId) throws Exception {
 		float y = currentLeftY - 40;
 		float sectionStartY = currentLeftY;
 
@@ -2806,8 +3023,8 @@ public class UtilityServiceImpl implements UtilityService {
 			y = y - 10;
 		}
 
-		PageContext ctx = addSpeciesFieldGroup(document, cs, page, speciesField, 0, y, Map, documentList, url,
-				languageId);
+		PageContext ctx = addSpeciesFieldGroup(document, cs, page, speciesField, 0, y, Map, chartImage, documentList,
+				url, languageId);
 		cs = ctx.contentStream;
 		page = ctx.page;
 		y = ctx.yPosition;
@@ -2839,85 +3056,27 @@ public class UtilityServiceImpl implements UtilityService {
 	}
 
 	private PageContext addSpeciesFieldGroup(PDDocument document, PDPageContentStream cs, PDPage page,
-			SpeciesField speciesField, int level, float currentLeftY, String Map, List<DocumentMeta> documentList,
-			String url, Long languageId) throws Exception {
+			SpeciesField speciesField, int level, float currentLeftY, String Map, String chartImage,
+			List<DocumentMeta> documentList, String url, Long languageId) throws Exception {
 		float width = CONTENT_WIDTH;
 		float y = currentLeftY;
 		float[] titleSize = { 15, 12, 10 };
 
 		cs.setNonStrokingColor(new Color(33, 37, 41));
 		float lineHeight = 16;
-		// Observation Map
-		if (speciesField.getId() == 65) {
-			if (Map != null && !Map.trim().isEmpty()) {
-				try {
-					if (Map.contains(",")) {
-						Map = Map.split(",")[1];
-					}
-
-					byte[] imageBytes = Base64.getDecoder().decode(Map);
-					PDImageXObject pdImage = PDImageXObject.createFromByteArray(document, imageBytes, "map");
-
-					// Calculate height maintaining aspect ratio
-
-					float aspectRatio = (float) pdImage.getHeight() / pdImage.getWidth();
-					float imageWidth = CONTENT_WIDTH - 30;
-					float height = aspectRatio * imageWidth;
-					float x = (CONTENT_WIDTH - imageWidth) / 2;
-
-					if (y - height - 25 < 0) {
-						// Adding continuation borders and background
-						cs.setNonStrokingColor(new Color(240, 245, 250));
-						cs.addRect(MARGIN, 0, CONTENT_WIDTH, y + 14);
-						cs.fill();
-
-						cs.setStrokingColor(new Color(222, 226, 230));
-						cs.setLineWidth(1);
-						cs.moveTo(MARGIN, y + 14);
-						cs.lineTo(MARGIN, 0);
-						cs.stroke();
-
-						cs.setStrokingColor(new Color(222, 226, 230));
-						cs.setLineWidth(1);
-						cs.moveTo(MARGIN + CONTENT_WIDTH, y + 14);
-						cs.lineTo(MARGIN + CONTENT_WIDTH, 0);
-						cs.stroke();
-						cs.close();
-						PDPage newPage = new PDPage(PDRectangle.A4);
-						document.addPage(newPage);
-						page = newPage;
-						y = PAGE_HEIGHT - 10;
-						cs = new PDPageContentStream(document, newPage);
-						// Adding page background
-						addPageBackground(cs);
-					}
-
-					// Adding map image
-					addBase64Image(document, page, pdImage, MARGIN + x, y - height, imageWidth, height);
-
-					// Adding background and borders
-					cs.setNonStrokingColor(new Color(240, 245, 250));
-					cs.addRect(MARGIN, y - height - 25 + 15, CONTENT_WIDTH, height + 25);
-					cs.fill();
-
-					cs.setStrokingColor(new Color(222, 226, 230));
-					cs.setLineWidth(1);
-					cs.moveTo(MARGIN, y + 15);
-					cs.lineTo(MARGIN, y + 15 - height - 25);
-					cs.stroke();
-
-					cs.setStrokingColor(new Color(222, 226, 230));
-					cs.setLineWidth(1);
-					cs.moveTo(MARGIN + CONTENT_WIDTH, y + 15);
-					cs.lineTo(MARGIN + CONTENT_WIDTH, y + 15 - height - 25);
-					cs.stroke();
-					y = y - height - 25;
-
-				} catch (Exception e) {
-					logger.error("Invalid Image");
-					drawFallbackRectangle(cs, MARGIN + 15, y, CONTENT_WIDTH - 30, 100, "!");
-				}
-			}
+		// Occurrence Records: map and temporal chart as sub-sections, with the species
+		// page's headings
+		if (speciesField.getId() == OCCURRENCE_RECORDS_FIELD_ID) {
+			PageContext context = addOccurrenceSubsection(document, cs, page, y, "Spatial Distribution of Observations",
+					"Where this species has been recorded, based on observations from IBP and GBIF.", Map,
+					"No observations to show on the map");
+			context = addOccurrenceSubsection(document, context.contentStream, context.page, context.yPosition,
+					"Temporal Distribution of Observations",
+					"When this species has been recorded, based on observation dates from IBP and GBIF.", chartImage,
+					"No dated observations");
+			page = context.page;
+			cs = context.contentStream;
+			y = context.yPosition;
 
 		} else {
 			if (level != 0 && speciesField.getId() != 82) {
@@ -3425,7 +3584,7 @@ public class UtilityServiceImpl implements UtilityService {
 
 			for (int i = 0; i < speciesField.getChildField().size(); i++) {
 				PageContext ctx = addSpeciesFieldGroup(document, cs, page, speciesField.getChildField().get(i),
-						level + 1, y, Map, documentList, url, languageId);
+						level + 1, y, Map, chartImage, documentList, url, languageId);
 				cs = ctx.contentStream;
 				page = ctx.page;
 				y = ctx.yPosition;
@@ -4030,6 +4189,46 @@ public class UtilityServiceImpl implements UtilityService {
 				centerX - radius, centerY);
 
 		contentStream.closePath();
+	}
+
+	@Override
+	public List<ParsedName> findParsedNames(List<String> scientificNames) {
+		List<ParsedName> out = new ArrayList<>(Collections.nCopies(scientificNames.size(), (ParsedName) null));
+		if (scientificNames.isEmpty()) {
+			return out;
+		}
+
+		try {
+			Map<String, Object> body = new LinkedHashMap<>();
+			body.put("names", scientificNames);
+			body.put("withDetails", true);
+
+			HttpPost request = new HttpPost("http://localhost:9091/api/v1/");
+			request.setHeader("Accept", "application/json");
+			request.setEntity(new StringEntity(objectMapper.writeValueAsString(body), ContentType.APPLICATION_JSON));
+
+			try (CloseableHttpResponse response = httpClient.execute(request)) {
+				int status = response.getStatusLine().getStatusCode();
+				HttpEntity entity = response.getEntity();
+				String result = entity != null ? EntityUtils.toString(entity) : null;
+
+				if (status != 200 || result == null) {
+					logger.error("gnparser returned HTTP {} for {} names", status, scientificNames.size());
+					return out;
+				}
+
+				ParsedName[] parsed = objectMapper.readValue(result, ParsedName[].class);
+				if (parsed.length != scientificNames.size()) {
+					logger.warn("gnparser returned {} results for {} names", parsed.length, scientificNames.size());
+				}
+				for (int i = 0; i < Math.min(parsed.length, out.size()); i++) {
+					out.set(i, parsed[i]);
+				}
+			}
+		} catch (Exception e) {
+			logger.error("Bulk parse failed for {} names", scientificNames.size(), e);
+		}
+		return out;
 	}
 
 }
