@@ -30,7 +30,7 @@ public class BreadCrumb {
 	public void setRankName(String rankName) {
 		this.rankName = rankName;
 	}
-	
+
 	public String getPosition() {
 		return position;
 	}

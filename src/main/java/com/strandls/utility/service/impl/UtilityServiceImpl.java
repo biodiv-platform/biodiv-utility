@@ -624,8 +624,7 @@ public class UtilityServiceImpl implements UtilityService {
 
 	@Override
 	public HomePageData getSiteData(Long languageId) {
-		return homePageDao.findByLanguageId(
-				languageId != null && languageId != -1L ? languageId : defaultLanguageId);
+		return homePageDao.findByLanguageId(languageId != null && languageId != -1L ? languageId : defaultLanguageId);
 	}
 
 	private List<GallerySlider> groupGallerySliders(List<GallerySlider> galleryData, Long languageId, Boolean admin) {
@@ -1587,16 +1586,16 @@ public class UtilityServiceImpl implements UtilityService {
 				currentLeftY = ctx.yPosition;
 			}
 
-			// The map and the temporal chart are drawn as sub-sections of the Occurrence Records field,
-			// as on the species page; the chart only gets a box of its own when that field isn't sent
+			// The map and the temporal chart are drawn as sub-sections of the Occurrence
+			// Records field
 			boolean hasChart = speciesData.getChartImage() != null && !speciesData.getChartImage().isEmpty();
 			boolean hasOccurrenceField = containsField(speciesData.getFieldData(), OCCURRENCE_RECORDS_FIELD_ID);
 
 			// Adding species Field sections
 			for (SpeciesField speciesField : speciesData.getFieldData()) {
 				ctx = addSpeciesFieldSection(document, contentStream, page, speciesField, currentLeftY,
-						speciesData.getObservationMap(), speciesData.getChartImage(),
-						speciesData.getDocumentMetaList(), speciesData.getUrl(), speciesData.getLanguageId());
+						speciesData.getObservationMap(), speciesData.getChartImage(), speciesData.getDocumentMetaList(),
+						speciesData.getUrl(), speciesData.getLanguageId());
 				contentStream = ctx.contentStream;
 				page = ctx.page;
 				currentLeftY = ctx.yPosition;
@@ -1608,7 +1607,8 @@ public class UtilityServiceImpl implements UtilityService {
 			page = ctx.page;
 			currentLeftY = ctx.yPosition;
 
-			// Adding temporal observed on chart (only when there is no Occurrence Records field for it)
+			// Adding temporal observed on chart (only when there is no Occurrence Records
+			// field for it)
 			if (!hasOccurrenceField && hasChart) {
 				ctx = addTemporalObservedOn(document, contentStream, page, speciesData, currentLeftY);
 				contentStream = ctx.contentStream;
@@ -1822,7 +1822,8 @@ public class UtilityServiceImpl implements UtilityService {
 
 		fontSize = 11;
 
-		// Badge text; a synonym reads "Synonym of {accepted name}" like the species page, where the
+		// Badge text; a synonym reads "Synonym of {accepted name}" like the species
+		// page, where the
 		// accepted name is the last taxonomy breadcrumb
 		String badgeText = "ACCEPTED".equals(speciesData.getBadge()) ? "Accepted"
 				: "SYNONYM".equals(speciesData.getBadge()) ? "Synonym" : "Help Identify";
@@ -1834,7 +1835,8 @@ public class UtilityServiceImpl implements UtilityService {
 			}
 		}
 
-		// Helvetica can't draw every character in a name, so fall back to the Unicode font when needed
+		// Helvetica can't draw every character in a name, so fall back to the Unicode
+		// font when needed
 		PDFont badgeFont = primaryFont;
 		float badgeTextWidth;
 		try {
@@ -2801,10 +2803,12 @@ public class UtilityServiceImpl implements UtilityService {
 				.replace("&iuml;", "ï").replace("&rsquo;", "’").replace("&ugrave;", "ù").replace("&acirc;", "â");
 	}
 
-	// Occurrence Records species field: holds the observation map and the temporal chart
+	// Occurrence Records species field: holds the observation map and the temporal
+	// chart
 	private static final long OCCURRENCE_RECORDS_FIELD_ID = 65L;
 
-	// True when the field with this id is anywhere in the fields or their child fields
+	// True when the field with this id is anywhere in the fields or their child
+	// fields
 	private static boolean containsField(List<SpeciesField> fields, long fieldId) {
 		if (fields == null) {
 			return false;
@@ -2818,13 +2822,13 @@ public class UtilityServiceImpl implements UtilityService {
 	}
 
 	/**
-	 * One sub-section of the Occurrence Records field, drawn like the species page: a box with a
-	 * green heading bar, a line of description, then the image (or a note when there is none).
-	 * {@code currentY} follows the field's convention: the block starts at currentY + 15.
+	 * One sub-section of the Occurrence Records field, drawn like the species page:
+	 * a box with a green heading bar, a line of description, then the image (or a
+	 * note when there is none). {@code currentY} follows the field's convention:
+	 * the block starts at currentY + 15.
 	 */
 	private static PageContext addOccurrenceSubsection(PDDocument document, PDPageContentStream cs, PDPage page,
-			float currentY, String title, String description, String base64Image, String emptyText)
-			throws Exception {
+			float currentY, String title, String description, String base64Image, String emptyText) throws Exception {
 		Color sectionBackground = new Color(240, 245, 250);
 		Color sectionBorder = new Color(222, 226, 230);
 		Color headingBackground = new Color(240, 253, 244); // green.50
@@ -2863,8 +2867,7 @@ public class UtilityServiceImpl implements UtilityService {
 		}
 		float contentHeight = image != null ? imageHeight : 20;
 
-		List<String> descriptionLines = wrapText(description, primaryFont, descriptionSize,
-				boxWidth - 2 * padding);
+		List<String> descriptionLines = wrapText(description, primaryFont, descriptionSize, boxWidth - 2 * padding);
 		float descriptionHeight = descriptionLines.size() * descriptionLineHeight + 6;
 
 		float boxHeight = headingHeight + padding + descriptionHeight + contentHeight + padding;
@@ -3061,10 +3064,10 @@ public class UtilityServiceImpl implements UtilityService {
 
 		cs.setNonStrokingColor(new Color(33, 37, 41));
 		float lineHeight = 16;
-		// Occurrence Records: map and temporal chart as sub-sections, with the species page's headings
+		// Occurrence Records: map and temporal chart as sub-sections, with the species
+		// page's headings
 		if (speciesField.getId() == OCCURRENCE_RECORDS_FIELD_ID) {
-			PageContext context = addOccurrenceSubsection(document, cs, page, y,
-					"Spatial Distribution of Observations",
+			PageContext context = addOccurrenceSubsection(document, cs, page, y, "Spatial Distribution of Observations",
 					"Where this species has been recorded, based on observations from IBP and GBIF.", Map,
 					"No observations to show on the map");
 			context = addOccurrenceSubsection(document, context.contentStream, context.page, context.yPosition,
@@ -4187,33 +4190,33 @@ public class UtilityServiceImpl implements UtilityService {
 
 		contentStream.closePath();
 	}
-	
+
 	@Override
 	public List<ParsedName> findParsedNames(List<String> scientificNames) {
 		List<ParsedName> out = new ArrayList<>(Collections.nCopies(scientificNames.size(), (ParsedName) null));
 		if (scientificNames.isEmpty()) {
 			return out;
 		}
- 
+
 		try {
 			Map<String, Object> body = new LinkedHashMap<>();
 			body.put("names", scientificNames);
 			body.put("withDetails", true);
- 
+
 			HttpPost request = new HttpPost("http://localhost:9091/api/v1/");
 			request.setHeader("Accept", "application/json");
 			request.setEntity(new StringEntity(objectMapper.writeValueAsString(body), ContentType.APPLICATION_JSON));
- 
+
 			try (CloseableHttpResponse response = httpClient.execute(request)) {
 				int status = response.getStatusLine().getStatusCode();
 				HttpEntity entity = response.getEntity();
 				String result = entity != null ? EntityUtils.toString(entity) : null;
- 
+
 				if (status != 200 || result == null) {
 					logger.error("gnparser returned HTTP {} for {} names", status, scientificNames.size());
 					return out;
 				}
- 
+
 				ParsedName[] parsed = objectMapper.readValue(result, ParsedName[].class);
 				if (parsed.length != scientificNames.size()) {
 					logger.warn("gnparser returned {} results for {} names", parsed.length, scientificNames.size());
