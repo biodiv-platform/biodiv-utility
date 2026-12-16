@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.apache.http.HttpEntity;
+import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.client.methods.HttpPost;
@@ -122,10 +123,16 @@ public class UtilityServiceImpl implements UtilityService {
 	private static final PDFont boldFont = PDType1Font.HELVETICA_BOLD;
 	private static final PDFont italicFont = PDType1Font.HELVETICA_OBLIQUE;
 
-	// Current Y position tracker
-	private static float currentY;
+	// State of the PDF being generated. This service is a singleton, so it is kept
+	// per thread: two downloads at the same time must not share it
+	private static class PdfState {
+		// Current Y position tracker
+		float currentY;
+		// Unicode font, belongs to the document it was loaded for
+		PDFont fallbackFont;
+	}
 
-	private static PDFont fallbackFont;
+	private static final ThreadLocal<PdfState> pdfState = ThreadLocal.withInitial(PdfState::new);
 
 	// ============================================================================
 	// CONSTANTS & CONFIGURATION
@@ -144,6 +151,13 @@ public class UtilityServiceImpl implements UtilityService {
 			.parseLong(PropertyFileUtil.fetchProperty("config.properties", "defaultLanguageId"));
 
 	private final CloseableHttpClient httpClient = HttpClients.createDefault();
+
+	// Upper limit for one bulk name parser call
+	private static final int MAX_BULK_PARSE_NAMES = 5000;
+
+	// Milliseconds
+	private static final RequestConfig GNPARSER_REQUEST_CONFIG = RequestConfig.custom().setConnectTimeout(5000)
+			.setConnectionRequestTimeout(30000).setSocketTimeout(30000).build();
 
 	private static final String ROLE_ADMIN = "ROLE_ADMIN";
 
@@ -410,6 +424,7 @@ public class UtilityServiceImpl implements UtilityService {
 		try {
 			uri = builder.build();
 			HttpGet request = new HttpGet(uri);
+			request.setConfig(GNPARSER_REQUEST_CONFIG);
 
 			try (CloseableHttpResponse response = httpClient.execute(request)) {
 				HttpEntity entity = response.getEntity();
@@ -1511,7 +1526,7 @@ public class UtilityServiceImpl implements UtilityService {
 			// Free Serif fallback font for other languages
 			File fontFile = new File(FALLBACK_FONT_PATH);
 
-			fallbackFont = PDType0Font.load(document, fontFile);
+			pdfState.get().fallbackFont = PDType0Font.load(document, fontFile);
 
 			// Add initial page of A4 size
 			PDPage page = new PDPage(PDRectangle.A4);
@@ -1523,12 +1538,12 @@ public class UtilityServiceImpl implements UtilityService {
 			// Adding background colour to page
 			addPageBackground(contentStream);
 
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 
 			// Add Header
 			addHeaderBanner(document, contentStream, page, speciesData);
 			// Here 25 is padding
-			currentY -= 25;
+			pdfState.get().currentY -= 25;
 
 			contentStream.close();
 
@@ -1541,7 +1556,7 @@ public class UtilityServiceImpl implements UtilityService {
 			// Add image gallery
 			addImageGallery(document, page, contentStream, speciesData);
 
-			float currentLeftY = currentY;
+			float currentLeftY = pdfState.get().currentY;
 
 			// Adding view more for hyperlinking it to extra images
 			if (speciesData.getResourceData() != null && speciesData.getResourceData().size() > 1) {
@@ -1551,7 +1566,7 @@ public class UtilityServiceImpl implements UtilityService {
 				// font size is 10
 				contentStream.setFont(primaryFont, 10);
 				// offset position is startX and startY
-				contentStream.newLineAtOffset(CONTENT_WIDTH - 30, currentY + 30);
+				contentStream.newLineAtOffset(CONTENT_WIDTH - 30, pdfState.get().currentY + 30);
 				contentStream.showText("View More");
 				contentStream.endText();
 
@@ -1561,7 +1576,7 @@ public class UtilityServiceImpl implements UtilityService {
 			// Adding position for the link
 			PDAnnotationLink link = new PDAnnotationLink();
 			// (x, y, width , height)
-			PDRectangle position = new PDRectangle(CONTENT_WIDTH - 30, currentY + 30, 50, 10);
+			PDRectangle position = new PDRectangle(CONTENT_WIDTH - 30, pdfState.get().currentY + 30, 50, 10);
 			link.setRectangle(position);
 
 			// Add taxonomy section
@@ -1647,6 +1662,8 @@ public class UtilityServiceImpl implements UtilityService {
 				}
 			}
 			return null;
+		} finally {
+			pdfState.remove();
 		}
 	}
 
@@ -1665,7 +1682,7 @@ public class UtilityServiceImpl implements UtilityService {
 		PageContext(PDPage page, PDPageContentStream contentStream) {
 			this.page = page;
 			this.contentStream = contentStream;
-			this.yPosition = currentY;
+			this.yPosition = pdfState.get().currentY;
 		}
 
 		PageContext(PDPage page, PDPageContentStream contentStream, float yPosition) {
@@ -1679,13 +1696,13 @@ public class UtilityServiceImpl implements UtilityService {
 	private static PageContext checkAndCreateNewPage(PDDocument document, PDPage currentPage,
 			PDPageContentStream currentStream, float neededSpace) throws Exception {
 		// If we don't have required space add new page
-		if (currentY - neededSpace < 0) {
+		if (pdfState.get().currentY - neededSpace < 0) {
 			if (currentStream != null) {
 				currentStream.close();
 			}
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			PDPageContentStream newStream = new PDPageContentStream(document, newPage);
 			addPageBackground(newStream);
 			return new PageContext(newPage, newStream);
@@ -1790,21 +1807,21 @@ public class UtilityServiceImpl implements UtilityService {
 
 		// Adding Logo
 		float logoHeight = 60;
-		addImage(document, page, LOGO_PATH, MARGIN, currentY - logoHeight - 10, logoHeight, true, false, CONTENT_WIDTH,
-				false);
+		addImage(document, page, LOGO_PATH, MARGIN, pdfState.get().currentY - logoHeight - 10, logoHeight, true, false,
+				CONTENT_WIDTH, false);
 
 		fontSize = 14;
 
 		// Adding portal name
 		cs.setNonStrokingColor(new Color(33, 37, 41));
-		drawTextWithWordWrap(cs, SITENAME, primaryFont, fontSize, MARGIN + 158, currentY - 43, CONTENT_WIDTH - 90 - 158,
-				16, null, page);
+		drawTextWithWordWrap(cs, SITENAME, primaryFont, fontSize, MARGIN + 158, pdfState.get().currentY - 43,
+				CONTENT_WIDTH - 90 - 158, 16, null, page);
 
 		// Adding date of download
 		cs.beginText();
 		cs.setFont(primaryFont, fontSize);
 		// (x,y)
-		cs.newLineAtOffset(MARGIN + CONTENT_WIDTH - 80, currentY - 45);
+		cs.newLineAtOffset(MARGIN + CONTENT_WIDTH - 80, pdfState.get().currentY - 45);
 		String formattedDate = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
 		cs.showText(formattedDate);
 		cs.endText();
@@ -1813,11 +1830,11 @@ public class UtilityServiceImpl implements UtilityService {
 		fontSize = 32;
 		float x = 40;
 		float y = PAGE_HEIGHT - 110;
-		currentY = drawTextWithWordWrap(cs, speciesData.getTitle(), boldFont, fontSize, x, y, PAGE_WIDTH - 80,
-				lineHeight, null, page);
+		pdfState.get().currentY = drawTextWithWordWrap(cs, speciesData.getTitle(), boldFont, fontSize, x, y,
+				PAGE_WIDTH - 80, lineHeight, null, page);
 
 		float badgeX = 40;
-		float badgeY = currentY;
+		float badgeY = pdfState.get().currentY;
 		float badgeHeight = 16;
 
 		fontSize = 11;
@@ -1838,14 +1855,15 @@ public class UtilityServiceImpl implements UtilityService {
 		// Helvetica can't draw every character in a name, so fall back to the Unicode
 		// font when needed
 		PDFont badgeFont = primaryFont;
-		float badgeTextWidth;
-		try {
-			badgeTextWidth = primaryFont.getStringWidth(badgeText) / 1000 * fontSize;
-		} catch (IllegalArgumentException e) {
-			badgeFont = fallbackFont;
-			badgeTextWidth = fallbackFont.getStringWidth(badgeText) / 1000 * fontSize;
+		if (!canDraw(primaryFont, badgeText)) {
+			badgeFont = pdfState.get().fallbackFont;
+			badgeText = replaceUnsupported(badgeText, badgeFont);
 		}
-		float badgeWidth = Math.min(Math.max(80, badgeTextWidth + 16), PAGE_WIDTH - 80);
+		float badgePadding = 8;
+		float maxBadgeWidth = PAGE_WIDTH - 2 * badgeX;
+		badgeText = truncateToWidth(badgeText, badgeFont, fontSize, maxBadgeWidth - 2 * badgePadding);
+		float badgeTextWidth = badgeFont.getStringWidth(badgeText) / 1000 * fontSize;
+		float badgeWidth = Math.max(80, badgeTextWidth + 2 * badgePadding);
 
 		// Adding Badge background
 		cs.setNonStrokingColor("ACCEPTED".equals(speciesData.getBadge()) ? new Color(220, 252, 231)
@@ -1858,7 +1876,7 @@ public class UtilityServiceImpl implements UtilityService {
 				: "SYNONYM".equals(speciesData.getBadge()) ? new Color(100, 27, 163) : new Color(153, 25, 25));
 		cs.beginText();
 		cs.setFont(badgeFont, fontSize);
-		cs.newLineAtOffset(badgeX + 8, badgeY + 5);
+		cs.newLineAtOffset(badgeX + badgePadding, badgeY + 5);
 		cs.showText(badgeText);
 		cs.endText();
 
@@ -1867,12 +1885,47 @@ public class UtilityServiceImpl implements UtilityService {
 		if (speciesGroup != null && !speciesGroup.isBlank()) {
 			float sgImageHeight = 40;
 			addImage(document, page, SPECIES_GROUP_IMAGE_PATH + speciesGroup.toLowerCase() + ".png", badgeX,
-					currentY - sgImageHeight - 10, sgImageHeight, false, false, CONTENT_WIDTH, false);
+					pdfState.get().currentY - sgImageHeight - 10, sgImageHeight, false, false, CONTENT_WIDTH, false);
 		}
 
-		currentY = PAGE_HEIGHT - bannerHeight;
+		pdfState.get().currentY = PAGE_HEIGHT - bannerHeight;
 
-		return currentY;
+		return pdfState.get().currentY;
+	}
+
+	private static boolean canDraw(PDFont font, String text) throws IOException {
+		try {
+			font.getStringWidth(text);
+			return true;
+		} catch (IllegalArgumentException e) {
+			return false;
+		}
+	}
+
+	// Replaces the characters the font has no glyph for with '?'
+	private static String replaceUnsupported(String text, PDFont font) throws IOException {
+		StringBuilder result = new StringBuilder();
+		for (int codePoint : text.codePoints().toArray()) {
+			String character = Character.toString(codePoint);
+			result.append(canDraw(font, character) ? character : "?");
+		}
+		return result.toString();
+	}
+
+	// Shortens the text with "..." when it is wider than maxWidth
+	private static String truncateToWidth(String text, PDFont font, float fontSize, float maxWidth) throws IOException {
+		if (font.getStringWidth(text) / 1000 * fontSize <= maxWidth) {
+			return text;
+		}
+		int end = text.length();
+		while (end > 0) {
+			end = text.offsetByCodePoints(end, -1);
+			String shortened = text.substring(0, end).stripTrailing() + "...";
+			if (font.getStringWidth(shortened) / 1000 * fontSize <= maxWidth) {
+				return shortened;
+			}
+		}
+		return "";
 	}
 
 	// For maintaining different kinds of text: bold, italic and normal
@@ -1975,7 +2028,8 @@ public class UtilityServiceImpl implements UtilityService {
 
 				try {
 					// Trying with fallback font
-					float testWidth = fallbackFont.getStringWidth(testLineWithoutMarkers) / 1000 * fontSize;
+					float testWidth = pdfState.get().fallbackFont.getStringWidth(testLineWithoutMarkers) / 1000
+							* fontSize;
 					if (testWidth < maxWidth) {
 						if (currentLine.length() > 0) {
 							currentLine.append(" ");
@@ -2130,7 +2184,7 @@ public class UtilityServiceImpl implements UtilityService {
 					segmentFont.getStringWidth(segmentText);
 				} catch (IllegalArgumentException e) {
 					logger.warn("Font cannot render text, using fallback: " + segmentText);
-					segmentFont = fallbackFont;
+					segmentFont = pdfState.get().fallbackFont;
 				}
 				float segmentWidth = segmentFont.getStringWidth(segmentText) * fontSize / 1000f;
 				segments.add(new TextSegment(segmentText, segmentFont, segmentWidth, linkUrl));
@@ -2441,24 +2495,24 @@ public class UtilityServiceImpl implements UtilityService {
 		cs.showText(title);
 		cs.endText();
 
-		currentY = cardY;
+		pdfState.get().currentY = cardY;
 	}
 
 	private void addImageGallery(PDDocument document, PDPage page, PDPageContentStream cs, SpeciesDownload species)
 			throws Exception {
 
-		float galleryY = currentY - 360;
+		float galleryY = pdfState.get().currentY - 360;
 
 		// Gallery background color
 		cs.setNonStrokingColor(new Color(45, 55, 70));
-		cs.addRect(MARGIN, currentY - 360, CONTENT_WIDTH, 360);
+		cs.addRect(MARGIN, pdfState.get().currentY - 360, CONTENT_WIDTH, 360);
 		cs.fill();
 
 		if (species.getResourceData() == null || species.getResourceData().size() < 1) {
 
 			float circleRadius = 100;
 			float circleCenterX = PAGE_WIDTH / 2;
-			float circleCenterY = currentY - 150;
+			float circleCenterY = pdfState.get().currentY - 150;
 
 			// Outer circle
 			cs.setNonStrokingColor(new Color(97, 142, 74));
@@ -2486,15 +2540,15 @@ public class UtilityServiceImpl implements UtilityService {
 			cs.showText(caption);
 			cs.endText();
 
-			currentY = galleryY - 10;
+			pdfState.get().currentY = galleryY - 10;
 		} else {
 			float galleryHeight = 360;
-			galleryY = currentY - galleryHeight - 10;
+			galleryY = pdfState.get().currentY - galleryHeight - 10;
 			// Adding main gallery image
 			addImage(document, page, STORAGE_DIR + species.getResourceData().get(0), MARGIN, galleryY + 20,
 					galleryHeight - 20, true, true, CONTENT_WIDTH, false);
 		}
-		currentY = galleryY - 10;
+		pdfState.get().currentY = galleryY - 10;
 	}
 
 	private static void drawCircle(PDPageContentStream cs, float centerX, float centerY, float radius)
@@ -2537,14 +2591,14 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 
 			// Adding background
 			cs = new PDPageContentStream(document, newPage);
 			addPageBackground(cs);
 			// Adding SectionHeader
-			drawSectionCard(cs, "Taxonomy", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "Taxonomy", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			// Adding SectionHeader
 			drawSectionCard(cs, "Taxonomy", 0, sectionStartY);
@@ -2612,12 +2666,12 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			cs = new PDPageContentStream(document, newPage);
 			// Adding page backgrounds
 			addPageBackground(cs);
-			drawSectionCard(cs, "Synonyms", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "Synonyms", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, "Synonyms", 0, sectionStartY);
 			y = y - 10;
@@ -2681,12 +2735,12 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			// Adding page background
 			cs = new PDPageContentStream(document, newPage);
 			addPageBackground(cs);
-			drawSectionCard(cs, "Common Names", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "Common Names", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, "Common Names", 0, sectionStartY);
 			y = y - 10;
@@ -2807,6 +2861,13 @@ public class UtilityServiceImpl implements UtilityService {
 	// chart
 	private static final long OCCURRENCE_RECORDS_FIELD_ID = 65L;
 
+	private static final long DOCUMENTS_FIELD_ID = 82L;
+
+	// Null-safe, since the id comes from the request body
+	private static boolean hasId(SpeciesField field, long fieldId) {
+		return field.getId() != null && field.getId() == fieldId;
+	}
+
 	// True when the field with this id is anywhere in the fields or their child
 	// fields
 	private static boolean containsField(List<SpeciesField> fields, long fieldId) {
@@ -2814,7 +2875,7 @@ public class UtilityServiceImpl implements UtilityService {
 			return false;
 		}
 		for (SpeciesField field : fields) {
-			if ((field.getId() != null && field.getId() == fieldId) || containsField(field.getChildField(), fieldId)) {
+			if (hasId(field, fieldId) || containsField(field.getChildField(), fieldId)) {
 				return true;
 			}
 		}
@@ -2844,9 +2905,10 @@ public class UtilityServiceImpl implements UtilityService {
 
 		// Image, if there is one that can be read
 		PDImageXObject image = null;
-		if (base64Image != null && !base64Image.trim().isEmpty()) {
+		// Drop the "data:image/png;base64," prefix; nothing may follow it
+		String imageData = base64Image == null ? "" : base64Image.substring(base64Image.indexOf(',') + 1).trim();
+		if (!imageData.isEmpty()) {
 			try {
-				String imageData = base64Image.contains(",") ? base64Image.split(",")[1] : base64Image;
 				image = PDImageXObject.createFromByteArray(document, Base64.getDecoder().decode(imageData), title);
 			} catch (Exception e) {
 				logger.error("Invalid image for {} : {}", title, e.getMessage());
@@ -3011,13 +3073,13 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			cs = new PDPageContentStream(document, newPage);
 			// Adding page background
 			addPageBackground(cs);
 			// Adding section card
-			drawSectionCard(cs, speciesField.getName(), 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, speciesField.getName(), 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, speciesField.getName(), 0, sectionStartY);
 			y = y - 10;
@@ -3066,7 +3128,7 @@ public class UtilityServiceImpl implements UtilityService {
 		float lineHeight = 16;
 		// Occurrence Records: map and temporal chart as sub-sections, with the species
 		// page's headings
-		if (speciesField.getId() == OCCURRENCE_RECORDS_FIELD_ID) {
+		if (hasId(speciesField, OCCURRENCE_RECORDS_FIELD_ID)) {
 			PageContext context = addOccurrenceSubsection(document, cs, page, y, "Spatial Distribution of Observations",
 					"Where this species has been recorded, based on observations from IBP and GBIF.", Map,
 					"No observations to show on the map");
@@ -3079,7 +3141,7 @@ public class UtilityServiceImpl implements UtilityService {
 			y = context.yPosition;
 
 		} else {
-			if (level != 0 && speciesField.getId() != 82) {
+			if (level != 0 && !hasId(speciesField, DOCUMENTS_FIELD_ID)) {
 				// Adding title
 				cs.setStrokingColor(new Color(222, 226, 230));
 				cs.setLineWidth(0.5f);
@@ -3096,7 +3158,7 @@ public class UtilityServiceImpl implements UtilityService {
 			}
 
 			// Adding document Meta list
-			if (speciesField.getId() == 82) {
+			if (hasId(speciesField, DOCUMENTS_FIELD_ID)) {
 				float paddingBottom = 30;
 				for (DocumentMeta doc : documentList) {
 					// Adding title
@@ -3637,12 +3699,12 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			cs = new PDPageContentStream(document, newPage);
 			// Adding Page background
 			addPageBackground(cs);
-			drawSectionCard(cs, "References", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "References", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, "References", 0, sectionStartY);
 			y = y - 10;
@@ -3731,11 +3793,11 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			cs = new PDPageContentStream(document, newPage);
 			addPageBackground(cs);
-			drawSectionCard(cs, "Temporal Observed On", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "Temporal Observed On", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, "Temporal Observed On", 0, sectionStartY);
 			y = y - 10;
@@ -3843,11 +3905,11 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			cs = new PDPageContentStream(document, newPage);
 			addPageBackground(cs);
-			drawSectionCard(cs, "Traits Distribution", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "Traits Distribution", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, "Traits Distribution", 0, sectionStartY);
 			y = y - 10;
@@ -3955,11 +4017,11 @@ public class UtilityServiceImpl implements UtilityService {
 			PDPage newPage = new PDPage(PDRectangle.A4);
 			document.addPage(newPage);
 			page = newPage;
-			currentY = PAGE_HEIGHT;
+			pdfState.get().currentY = PAGE_HEIGHT;
 			cs = new PDPageContentStream(document, newPage);
 			addPageBackground(cs);
-			drawSectionCard(cs, "Additional Images", 0, currentY);
-			y = currentY - 50;
+			drawSectionCard(cs, "Additional Images", 0, pdfState.get().currentY);
+			y = pdfState.get().currentY - 50;
 		} else {
 			drawSectionCard(cs, "Additional Images", 0, sectionStartY);
 			y = y - 10;
@@ -4192,43 +4254,44 @@ public class UtilityServiceImpl implements UtilityService {
 	}
 
 	@Override
-	public List<ParsedName> findParsedNames(List<String> scientificNames) {
-		List<ParsedName> out = new ArrayList<>(Collections.nCopies(scientificNames.size(), (ParsedName) null));
+	public List<ParsedName> findParsedNames(List<String> scientificNames) throws IOException {
+		if (scientificNames == null) {
+			throw new IllegalArgumentException("A list of scientific names is required");
+		}
+		if (scientificNames.size() > MAX_BULK_PARSE_NAMES) {
+			throw new IllegalArgumentException(
+					"At most " + MAX_BULK_PARSE_NAMES + " names can be parsed at once, got " + scientificNames.size());
+		}
 		if (scientificNames.isEmpty()) {
-			return out;
+			return new ArrayList<>();
 		}
 
-		try {
-			Map<String, Object> body = new LinkedHashMap<>();
-			body.put("names", scientificNames);
-			body.put("withDetails", true);
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("names", scientificNames);
+		body.put("withDetails", true);
 
-			HttpPost request = new HttpPost("http://localhost:9091/api/v1/");
-			request.setHeader("Accept", "application/json");
-			request.setEntity(new StringEntity(objectMapper.writeValueAsString(body), ContentType.APPLICATION_JSON));
+		HttpPost request = new HttpPost("http://localhost:9091/api/v1/");
+		request.setConfig(GNPARSER_REQUEST_CONFIG);
+		request.setHeader("Accept", "application/json");
+		request.setEntity(new StringEntity(objectMapper.writeValueAsString(body), ContentType.APPLICATION_JSON));
 
-			try (CloseableHttpResponse response = httpClient.execute(request)) {
-				int status = response.getStatusLine().getStatusCode();
-				HttpEntity entity = response.getEntity();
-				String result = entity != null ? EntityUtils.toString(entity) : null;
+		try (CloseableHttpResponse response = httpClient.execute(request)) {
+			int status = response.getStatusLine().getStatusCode();
+			HttpEntity entity = response.getEntity();
+			String result = entity != null ? EntityUtils.toString(entity) : null;
 
-				if (status != 200 || result == null) {
-					logger.error("gnparser returned HTTP {} for {} names", status, scientificNames.size());
-					return out;
-				}
-
-				ParsedName[] parsed = objectMapper.readValue(result, ParsedName[].class);
-				if (parsed.length != scientificNames.size()) {
-					logger.warn("gnparser returned {} results for {} names", parsed.length, scientificNames.size());
-				}
-				for (int i = 0; i < Math.min(parsed.length, out.size()); i++) {
-					out.set(i, parsed[i]);
-				}
+			if (status != 200 || result == null) {
+				throw new IOException("gnparser returned HTTP " + status);
 			}
-		} catch (Exception e) {
-			logger.error("Bulk parse failed for {} names", scientificNames.size(), e);
+
+			ParsedName[] parsed = objectMapper.readValue(result, ParsedName[].class);
+			// Results are matched to names by position, so a partial answer can't be used
+			if (parsed == null || parsed.length != scientificNames.size()) {
+				throw new IOException("gnparser returned " + (parsed == null ? 0 : parsed.length) + " results for "
+						+ scientificNames.size() + " names");
+			}
+			return new ArrayList<>(Arrays.asList(parsed));
 		}
-		return out;
 	}
 
 }

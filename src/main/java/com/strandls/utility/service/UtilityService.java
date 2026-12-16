@@ -1,6 +1,7 @@
 /** */
 package com.strandls.utility.service;
 
+import java.io.IOException;
 import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -111,5 +112,5 @@ public interface UtilityService {
 
 	public HomePageData getSiteData(Long languageId);
 
-	public List<ParsedName> findParsedNames(List<String> scientificNames);
+	public List<ParsedName> findParsedNames(List<String> scientificNames) throws IOException;
 }

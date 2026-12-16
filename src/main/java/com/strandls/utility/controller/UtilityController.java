@@ -20,6 +20,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 import org.pac4j.core.profile.CommonProfile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.strandls.activity.pojo.MailData;
 import com.strandls.authentication_utility.filter.ValidateUser;
@@ -58,6 +60,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 @Path(ApiConstants.V1 + ApiConstants.SERVICES)
 @Produces(MediaType.APPLICATION_JSON)
 public class UtilityController {
+
+	private static final Logger logger = LoggerFactory.getLogger(UtilityController.class);
 
 	@Inject
 	private UtilityService utilityService;
@@ -799,13 +803,17 @@ public class UtilityController {
 	@Produces(MediaType.APPLICATION_JSON)
 	@Operation(summary = "Find the Canonical Forms of many Scientific Names", responses = {
 			@ApiResponse(responseCode = "200", description = "Result i is the parsed form of name i (null if unparseable)", content = @Content(array = @ArraySchema(schema = @Schema(implementation = ParsedName.class)))),
-			@ApiResponse(responseCode = "400", description = "Parsing failed", content = @Content(schema = @Schema(implementation = String.class))) })
+			@ApiResponse(responseCode = "400", description = "Names missing or too many", content = @Content(schema = @Schema(implementation = String.class))),
+			@ApiResponse(responseCode = "502", description = "Name parser failed", content = @Content(schema = @Schema(implementation = String.class))) })
 	public Response getBulkNameParsed(List<String> scientificNames) {
 		try {
 			List<ParsedName> result = utilityService.findParsedNames(scientificNames);
 			return Response.status(Status.OK).entity(result).build();
-		} catch (Exception e) {
+		} catch (IllegalArgumentException e) {
 			return Response.status(Status.BAD_REQUEST).entity(e.getMessage()).build();
+		} catch (Exception e) {
+			logger.error("Bulk name parsing failed for {} names", scientificNames.size(), e);
+			return Response.status(Status.BAD_GATEWAY).entity("Name parser failed: " + e.getMessage()).build();
 		}
 	}
 
