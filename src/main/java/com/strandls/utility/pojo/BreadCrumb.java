@@ -5,6 +5,7 @@ public class BreadCrumb {
 	private Long id;
 	private String name;
 	private String rankName;
+	private String position;
 
 	public Long getId() {
 		return id;
@@ -28,6 +29,14 @@ public class BreadCrumb {
 
 	public void setRankName(String rankName) {
 		this.rankName = rankName;
+	}
+
+	public String getPosition() {
+		return position;
+	}
+
+	public void setPosition(String position) {
+		this.position = position;
 	}
 
 }

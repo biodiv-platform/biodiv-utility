@@ -331,6 +331,7 @@ class AuthorGroup {
 	private YearInfo year;
 	private Authors exAuthors;
 	private Authors emendAuthors;
+	private Authors inAuthors;
 
 	public List<String> getAuthors() {
 		return authors;
@@ -362,6 +363,14 @@ class AuthorGroup {
 
 	public void setEmendAuthors(Authors emendAuthors) {
 		this.emendAuthors = emendAuthors;
+	}
+
+	public Authors getInAuthors() {
+		return inAuthors;
+	}
+
+	public void setInAuthors(Authors inAuthors) {
+		this.inAuthors = inAuthors;
 	}
 
 	@Override
