@@ -53,7 +53,9 @@ import org.pac4j.core.profile.CommonProfile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.strandls.activity.pojo.MailData;
 import com.strandls.authentication_utility.util.AuthUtil;
@@ -4284,13 +4286,25 @@ public class UtilityServiceImpl implements UtilityService {
 				throw new IOException("gnparser returned HTTP " + status);
 			}
 
-			ParsedName[] parsed = objectMapper.readValue(result, ParsedName[].class);
+			JsonNode parsed = objectMapper.readTree(result);
 			// Results are matched to names by position, so a partial answer can't be used
-			if (parsed == null || parsed.length != scientificNames.size()) {
-				throw new IOException("gnparser returned " + (parsed == null ? 0 : parsed.length) + " results for "
+			if (parsed == null || !parsed.isArray() || parsed.size() != scientificNames.size()) {
+				throw new IOException("gnparser returned " + (parsed == null ? 0 : parsed.size()) + " results for "
 						+ scientificNames.size() + " names");
 			}
-			return new ArrayList<>(Arrays.asList(parsed));
+
+			// Read one by one: a name that can't be read becomes null, the others are kept
+			List<ParsedName> parsedNames = new ArrayList<>(parsed.size());
+			for (int i = 0; i < parsed.size(); i++) {
+				try {
+					parsedNames.add(objectMapper.treeToValue(parsed.get(i), ParsedName.class));
+				} catch (JsonProcessingException e) {
+					logger.warn("Could not read the gnparser result for '{}': {}", scientificNames.get(i),
+							e.getOriginalMessage());
+					parsedNames.add(null);
+				}
+			}
+			return parsedNames;
 		}
 	}
 
